@@ -70,6 +70,7 @@ import com.example.ui.screens.QuestsScreen
 import com.example.ui.theme.LoreforgeTheme
 import com.example.viewmodel.LoreforgeViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
@@ -86,19 +87,28 @@ fun AppContent() {
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val firebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+    }
+    var currentUser by remember {
+        mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
+    }
     var darkTheme by remember { mutableStateOf(true) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(firebaseReady) {
+        if (firebaseReady) {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        } else {
+            onDispose {}
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
+    LaunchedEffect(firebaseReady) {
+        if (firebaseReady && Firebase.auth.currentUser == null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -113,7 +123,9 @@ fun AppContent() {
         val user = currentUser
         if (user == null) {
             AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                onAuthSuccess = {
+                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
+                }
             )
         } else {
             key(user.uid) {
@@ -206,9 +218,8 @@ private fun AuthenticatedLoreforgeShell(
             },
             onExportPdf = { sheet -> vm.exportCharacterPdf(context, sheet) },
             onRollCheck = { sides, mod, label, mode ->
-                val res = vm.rollDice(sides, 1, mod, label, mode)
+                vm.rollDice(sides, 1, mod, label, mode)
                 showDiceSheet = true
-                res
             },
             onOpenArtForgeForHero = {
                 activeHeroId = null
