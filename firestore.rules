@@ -1,0 +1,288 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidCharacter(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.race is string && data.race.size() >= 1 && data.race.size() <= 50 &&
+             data.charClass is string && data.charClass.size() >= 1 && data.charClass.size() <= 50 &&
+             data.subclass is string && data.subclass.size() <= 80 &&
+             data.level is int && data.level >= 1 && data.level <= 20 &&
+             data.background is string && data.background.size() <= 60 &&
+             data.alignment is string && data.alignment.size() <= 40 &&
+             isBoundedStringList(data.fightingStyles, 10) &&
+             data.strength is int && data.strength >= 1 && data.strength <= 30 &&
+             data.dexterity is int && data.dexterity >= 1 && data.dexterity <= 30 &&
+             data.constitution is int && data.constitution >= 1 && data.constitution <= 30 &&
+             data.intelligence is int && data.intelligence >= 1 && data.intelligence <= 30 &&
+             data.wisdom is int && data.wisdom >= 1 && data.wisdom <= 30 &&
+             data.charisma is int && data.charisma >= 1 && data.charisma <= 30 &&
+             data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 999 &&
+             data.currentHp is int && data.currentHp >= 0 && data.currentHp <= 999 &&
+             data.tempHp is int && data.tempHp >= 0 && data.tempHp <= 999 &&
+             data.armorClass is int && data.armorClass >= 1 && data.armorClass <= 40 &&
+             data.speed is int && data.speed >= 0 && data.speed <= 120 &&
+             data.proficiencyBonus is int && data.proficiencyBonus >= 2 && data.proficiencyBonus <= 6 &&
+             data.inspired is bool &&
+             data.deathSaveSuccesses is int && data.deathSaveSuccesses >= 0 && data.deathSaveSuccesses <= 3 &&
+             data.deathSaveFailures is int && data.deathSaveFailures >= 0 && data.deathSaveFailures <= 3 &&
+             isBoundedStringList(data.skillProficiencies, 20) &&
+             isBoundedStringList(data.savingThrowProficiencies, 6) &&
+             isBoundedStringList(data.cantrips, 15) &&
+             isBoundedStringList(data.preparedSpells, 40) &&
+             data.spellSlotsMax is int && data.spellSlotsMax >= 0 && data.spellSlotsMax <= 30 &&
+             data.spellSlotsUsed is int && data.spellSlotsUsed >= 0 && data.spellSlotsUsed <= 30 &&
+             data.wildShapesMax is int && data.wildShapesMax >= 0 && data.wildShapesMax <= 10 &&
+             data.wildShapesUsed is int && data.wildShapesUsed >= 0 && data.wildShapesUsed <= 10 &&
+             data.goldPieces is int && data.goldPieces >= 0 && data.goldPieces <= 9999999 &&
+             isBoundedStringList(data.equipment, 60) &&
+             isBoundedStringList(data.features, 50) &&
+             data.notes is string && data.notes.size() <= 4000 &&
+             data.portraitFileName is string && data.portraitFileName.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHomebrew(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.entryType is string && data.entryType in ['ITEM', 'SPELL', 'SUBCLASS', 'MONSTER'] &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category is string && data.category.size() <= 60 &&
+             data.rarityOrLevel is string && data.rarityOrLevel.size() <= 40 &&
+             data.attunementRequired is bool &&
+             isBoundedStringList(data.tags, 12) &&
+             data.summary is string && data.summary.size() <= 500 &&
+             data.mechanics is string && data.mechanics.size() <= 4000 &&
+             data.damageOrBonus is string && data.damageOrBonus.size() <= 120 &&
+             data.artFileName is string && data.artFileName.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCampaign(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.mode is string && data.mode in ['SOLO', 'DM'] &&
+             data.setting is string && data.setting.size() <= 200 &&
+             data.characterId is string && data.characterId.size() <= 128 &&
+             data.characterName is string && data.characterName.size() <= 80 &&
+             data.summary is string && data.summary.size() <= 1000 &&
+             data.turnCount is int && data.turnCount >= 0 && data.turnCount <= 10000 &&
+             data.questStatus is string && data.questStatus in ['ACTIVE', 'COMPLETED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCampaignMessage(data, userId, campaignId) {
+      return data.userId is string && data.userId == userId &&
+             data.campaignId is string && data.campaignId == campaignId &&
+             data.sender is string && data.sender in ['PLAYER', 'DM', 'ROLL'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 8000 &&
+             data.suggestedCheck is string && data.suggestedCheck.size() <= 120 &&
+             data.rollSummary is string && data.rollSummary.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEncounter(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.round is int && data.round >= 1 && data.round <= 999 &&
+             data.activeIndex is int && data.activeIndex >= 0 && data.activeIndex <= 49 &&
+             data.combatants is list && data.combatants.size() <= 30 &&
+             (data.combatants.size() == 0 || data.combatants[0] is map) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+    match /users/{userId} {
+
+      match /characters/{characterId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(characterId);
+        allow create: if isOwner(userId) && isValidId(characterId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'race', 'charClass', 'subclass', 'level',
+                           'background', 'alignment', 'fightingStyles',
+                           'strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma',
+                           'maxHp', 'currentHp', 'tempHp', 'armorClass', 'speed', 'proficiencyBonus',
+                           'inspired', 'deathSaveSuccesses', 'deathSaveFailures',
+                           'skillProficiencies', 'savingThrowProficiencies',
+                           'cantrips', 'preparedSpells', 'spellSlotsMax', 'spellSlotsUsed',
+                           'wildShapesMax', 'wildShapesUsed', 'goldPieces', 'equipment', 'features',
+                           'notes', 'portraitFileName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'race', 'charClass', 'subclass', 'level',
+                           'background', 'alignment', 'fightingStyles',
+                           'strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma',
+                           'maxHp', 'currentHp', 'tempHp', 'armorClass', 'speed', 'proficiencyBonus',
+                           'inspired', 'deathSaveSuccesses', 'deathSaveFailures',
+                           'skillProficiencies', 'savingThrowProficiencies',
+                           'cantrips', 'preparedSpells', 'spellSlotsMax', 'spellSlotsUsed',
+                           'wildShapesMax', 'wildShapesUsed', 'goldPieces', 'equipment', 'features',
+                           'notes', 'portraitFileName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCharacter(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(characterId) &&
+                         isValidCharacter(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'race', 'charClass', 'subclass', 'level',
+                             'background', 'alignment', 'fightingStyles',
+                             'strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma',
+                             'maxHp', 'currentHp', 'tempHp', 'armorClass', 'speed', 'proficiencyBonus',
+                             'inspired', 'deathSaveSuccesses', 'deathSaveFailures',
+                             'skillProficiencies', 'savingThrowProficiencies',
+                             'cantrips', 'preparedSpells', 'spellSlotsMax', 'spellSlotsUsed',
+                             'wildShapesMax', 'wildShapesUsed', 'goldPieces', 'equipment', 'features',
+                             'notes', 'portraitFileName', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(characterId);
+      }
+
+      match /homebrew/{entryId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow create: if isOwner(userId) && isValidId(entryId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'entryType', 'name', 'category', 'rarityOrLevel',
+                           'attunementRequired', 'tags', 'summary', 'mechanics',
+                           'damageOrBonus', 'artFileName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'entryType', 'name', 'category', 'rarityOrLevel',
+                           'attunementRequired', 'tags', 'summary', 'mechanics',
+                           'damageOrBonus', 'artFileName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidHomebrew(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(entryId) &&
+                         isValidHomebrew(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'entryType', 'name', 'category', 'rarityOrLevel',
+                           'attunementRequired', 'tags', 'summary', 'mechanics',
+                           'damageOrBonus', 'artFileName', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      match /campaigns/{campaignId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(campaignId);
+        allow create: if isOwner(userId) && isValidId(campaignId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'mode', 'setting', 'characterId', 'characterName',
+                           'summary', 'turnCount', 'questStatus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'mode', 'setting', 'characterId', 'characterName',
+                           'summary', 'turnCount', 'questStatus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCampaign(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(campaignId) &&
+                         isValidCampaign(incoming(), userId) &&
+                         existing().questStatus != 'COMPLETED' &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (incoming().questStatus == 'ACTIVE' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'turnCount', 'updatedAt'])) ||
+                           (incoming().questStatus == 'COMPLETED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['questStatus', 'summary', 'updatedAt']))
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(campaignId);
+
+        match /messages/{messageId} {
+          allow list: if isOwner(userId) && isValidId(campaignId);
+          allow get: if isOwner(userId) && isValidId(campaignId) && isValidId(messageId);
+          allow create: if isOwner(userId) && isValidId(campaignId) && isValidId(messageId) &&
+                           incoming().keys().hasAll([
+                             'userId', 'campaignId', 'sender', 'content',
+                             'suggestedCheck', 'rollSummary', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'campaignId', 'sender', 'content',
+                             'suggestedCheck', 'rollSummary', 'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidCampaignMessage(incoming(), userId, campaignId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/campaigns/$(campaignId)) &&
+                           getAfter(/databases/$(database)/documents/users/$(userId)/campaigns/$(campaignId)).data.questStatus == 'ACTIVE';
+
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(campaignId) && isValidId(messageId);
+        }
+      }
+
+      match /encounters/{encounterId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(encounterId);
+        allow create: if isOwner(userId) && isValidId(encounterId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'round', 'activeIndex', 'combatants', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'round', 'activeIndex', 'combatants', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidEncounter(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(encounterId) &&
+                         isValidEncounter(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'round', 'activeIndex', 'combatants', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(encounterId);
+      }
+    }
+  }
+}

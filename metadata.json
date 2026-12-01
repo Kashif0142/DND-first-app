@@ -1,0 +1,6 @@
+{
+  "name": "Loreforge",
+  "description": "An all-in-one D&D 5e companion for players and Dungeon Masters featuring full offline/cloud character sheets, spell grimoire with tag search, homebrew forge, solo AI campaigns, fillable PDF export, and AI portrait & scene art generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

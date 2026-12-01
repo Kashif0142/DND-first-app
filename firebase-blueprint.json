@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "CharacterSheet": {
+      "title": "CharacterSheet",
+      "description": "A D&D 5e player character sheet editable offline and synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Character name." },
+        "race": { "type": "string", "description": "Character race/species." },
+        "charClass": { "type": "string", "description": "Primary D&D class." },
+        "subclass": { "type": "string", "description": "Selected subclass or archetype." },
+        "level": { "type": "integer", "description": "Character level (1-20)." },
+        "background": { "type": "string", "description": "Character background." },
+        "alignment": { "type": "string", "description": "Alignment." },
+        "fightingStyles": { "type": "array", "description": "Selected fighting styles." },
+        "strength": { "type": "integer", "description": "Strength score." },
+        "dexterity": { "type": "integer", "description": "Dexterity score." },
+        "constitution": { "type": "integer", "description": "Constitution score." },
+        "intelligence": { "type": "integer", "description": "Intelligence score." },
+        "wisdom": { "type": "integer", "description": "Wisdom score." },
+        "charisma": { "type": "integer", "description": "Charisma score." },
+        "maxHp": { "type": "integer", "description": "Maximum hit points." },
+        "currentHp": { "type": "integer", "description": "Current hit points." },
+        "tempHp": { "type": "integer", "description": "Temporary hit points." },
+        "armorClass": { "type": "integer", "description": "Armor class." },
+        "speed": { "type": "integer", "description": "Walking speed in feet." },
+        "proficiencyBonus": { "type": "integer", "description": "Proficiency bonus." },
+        "inspired": { "type": "boolean", "description": "Heroic inspiration toggle." },
+        "deathSaveSuccesses": { "type": "integer", "description": "Death save successes (0-3)." },
+        "deathSaveFailures": { "type": "integer", "description": "Death save failures (0-3)." },
+        "skillProficiencies": { "type": "array", "description": "Proficient skills." },
+        "savingThrowProficiencies": { "type": "array", "description": "Proficient saving throws." },
+        "cantrips": { "type": "array", "description": "Known cantrip names." },
+        "preparedSpells": { "type": "array", "description": "Prepared or known spells." },
+        "spellSlotsMax": { "type": "integer", "description": "Total spell slots." },
+        "spellSlotsUsed": { "type": "integer", "description": "Expended spell slots." },
+        "wildShapesMax": { "type": "integer", "description": "Maximum Wild Shape / class resource uses." },
+        "wildShapesUsed": { "type": "integer", "description": "Used Wild Shape / class resource uses." },
+        "goldPieces": { "type": "integer", "description": "Gold pieces carried." },
+        "equipment": { "type": "array", "description": "Inventory items." },
+        "features": { "type": "array", "description": "Class and racial traits." },
+        "notes": { "type": "string", "description": "Player session notes." },
+        "portraitFileName": { "type": "string", "description": "Local filename of generated/selected character portrait." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId", "name", "race", "charClass", "subclass", "level",
+        "background", "alignment", "fightingStyles",
+        "strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma",
+        "maxHp", "currentHp", "tempHp", "armorClass", "speed", "proficiencyBonus",
+        "inspired", "deathSaveSuccesses", "deathSaveFailures",
+        "skillProficiencies", "savingThrowProficiencies",
+        "cantrips", "preparedSpells", "spellSlotsMax", "spellSlotsUsed",
+        "wildShapesMax", "wildShapesUsed", "goldPieces", "equipment", "features",
+        "notes", "portraitFileName", "createdAt", "updatedAt"
+      ]
+    },
+    "HomebrewEntry": {
+      "title": "HomebrewEntry",
+      "description": "Custom in-app homebrew item, spell, subclass, or monster.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Creator Firebase Auth UID." },
+        "entryType": { "type": "string", "enum": ["ITEM", "SPELL", "SUBCLASS", "MONSTER"] },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "rarityOrLevel": { "type": "string" },
+        "attunementRequired": { "type": "boolean" },
+        "tags": { "type": "array" },
+        "summary": { "type": "string" },
+        "mechanics": { "type": "string" },
+        "damageOrBonus": { "type": "string" },
+        "artFileName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId", "entryType", "name", "category", "rarityOrLevel",
+        "attunementRequired", "tags", "summary", "mechanics",
+        "damageOrBonus", "artFileName", "createdAt", "updatedAt"
+      ]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "In-app Solo AI Campaign or DM Campaign log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "mode": { "type": "string", "enum": ["SOLO", "DM"] },
+        "setting": { "type": "string" },
+        "characterId": { "type": "string" },
+        "characterName": { "type": "string" },
+        "summary": { "type": "string" },
+        "turnCount": { "type": "integer" },
+        "questStatus": { "type": "string", "enum": ["ACTIVE", "COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "title", "mode", "setting", "characterId", "characterName",
+        "summary", "turnCount", "questStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "CampaignMessage": {
+      "title": "CampaignMessage",
+      "description": "Turn message or dice roll inside a Solo AI Campaign.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "sender": { "type": "string", "enum": ["PLAYER", "DM", "ROLL"] },
+        "content": { "type": "string" },
+        "suggestedCheck": { "type": "string" },
+        "rollSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "campaignId", "sender", "content",
+        "suggestedCheck", "rollSummary", "createdAt", "updatedAt"
+      ]
+    },
+    "Encounter": {
+      "title": "Encounter",
+      "description": "DM Combat Initiative and HP/Condition tracker.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "round": { "type": "integer" },
+        "activeIndex": { "type": "integer" },
+        "combatants": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "name", "round", "activeIndex", "combatants", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/CharacterSheet" },
+      "description": "User-owned D&D 5e character sheets."
+    },
+    "/users/{userId}/homebrew/{entryId}": {
+      "schema": { "$ref": "#/entities/HomebrewEntry" },
+      "description": "User-owned homebrew items, spells, subclasses, and monsters."
+    },
+    "/users/{userId}/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "User-owned solo AI campaigns and DM sessions."
+    },
+    "/users/{userId}/campaigns/{campaignId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CampaignMessage" },
+      "description": "Turn-by-turn campaign narration, player actions, and dice rolls."
+    },
+    "/users/{userId}/encounters/{encounterId}": {
+      "schema": { "$ref": "#/entities/Encounter" },
+      "description": "User-owned DM combat initiative trackers."
+    }
+  }
+}
