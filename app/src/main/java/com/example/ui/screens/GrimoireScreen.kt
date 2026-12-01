@@ -20,15 +20,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -49,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.CharacterSheet
 import com.example.data.model.HomebrewEntry
 import com.example.data.model.HomebrewType
-import com.example.data.model.UiState
+import com.example.data.srd.OfflineOracleAndRules
 import com.example.data.srd.SpellDef
 import com.example.data.srd.SrdCatalog
 
@@ -58,16 +56,13 @@ import com.example.data.srd.SrdCatalog
 fun GrimoireScreen(
     characters: List<CharacterSheet>,
     homebrewEntries: List<HomebrewEntry>,
-    oracleState: UiState<String>?,
-    onAskOracle: (String) -> Unit,
-    onClearOracle: () -> Unit,
     onPrepareSpellOnHero: (CharacterSheet, SpellDef) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
     var selectedLevel by remember { mutableStateOf<Int?>(null) }
     var selectedSpell by remember { mutableStateOf<SpellDef?>(null) }
-    var showOracleDialog by remember { mutableStateOf(false) }
+    var showRulesDialog by remember { mutableStateOf(false) }
 
     val homebrewSpells = remember(homebrewEntries) {
         homebrewEntries
@@ -115,17 +110,17 @@ fun GrimoireScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Spell Grimoire", style = MaterialTheme.typography.headlineMedium)
                     Text("Search spells by tags, school, class, or level", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 FilledTonalButton(
-                    onClick = { showOracleDialog = true },
-                    modifier = Modifier.testTag("rules_oracle_button")
+                    onClick = { showRulesDialog = true },
+                    modifier = Modifier.testTag("rules_reference_button")
                 ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("5e Oracle")
+                    Text("5e Rules")
                 }
             }
 
@@ -141,7 +136,6 @@ fun GrimoireScreen(
                 shape = RoundedCornerShape(14.dp)
             )
 
-            // Tag Search Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -162,7 +156,6 @@ fun GrimoireScreen(
                 }
             }
 
-            // Level Filter Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -271,41 +264,30 @@ fun GrimoireScreen(
         )
     }
 
-    if (showOracleDialog) {
-        var question by remember { mutableStateOf("") }
+    if (showRulesDialog) {
         AlertDialog(
-            onDismissRequest = {
-                showOracleDialog = false
-                onClearOracle()
-            },
-            title = { Text("5e Rules & Spell Oracle") },
+            onDismissRequest = { showRulesDialog = false },
+            title = { Text("5e Quick Rules Reference") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = question,
-                        onValueChange = { question = it },
-                        label = { Text("Ask any 5e rule or spell interaction") },
-                        placeholder = { Text("e.g., Can I cast Shield while Wild Shaped?") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    when (oracleState) {
-                        is UiState.Loading -> CircularProgressIndicator()
-                        is UiState.Success -> Text(oracleState.data, style = MaterialTheme.typography.bodySmall)
-                        is UiState.Error -> Text(oracleState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        null -> {}
+                LazyColumn(
+                    modifier = Modifier.height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(OfflineOracleAndRules.quickRules) { topic ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${topic.title} • ${topic.category}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Text(topic.summary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = { if (question.isNotBlank()) onAskOracle(question) }) {
-                    Text("Ask Oracle")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showOracleDialog = false
-                    onClearOracle()
-                }) { Text("Close") }
+                TextButton(onClick = { showRulesDialog = false }) { Text("Close") }
             }
         )
     }

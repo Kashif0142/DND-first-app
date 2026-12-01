@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.provider.MediaStore
@@ -10,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,13 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.AlertDialog
@@ -65,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +73,6 @@ import com.example.R
 import com.example.data.model.CharacterSheet
 import com.example.data.model.HomebrewEntry
 import com.example.data.model.HomebrewType
-import com.example.data.model.ImageGenUiState
 import com.example.data.model.UiState
 
 @Composable
@@ -85,13 +80,12 @@ fun ForgeScreen(
     initialTab: Int = 0,
     homebrewState: UiState<List<HomebrewEntry>>,
     characters: List<CharacterSheet>,
-    artState: ImageGenUiState,
     savedArtFiles: List<String>,
     loadArtBitmap: (String) -> Bitmap?,
     onCreateHomebrew: (HomebrewEntry) -> Unit,
     onDeleteHomebrew: (String) -> Unit,
-    onGenerateArt: (prompt: String, stylePreset: String) -> Unit,
-    onEditArt: (Bitmap, String) -> Unit,
+    onSavePortraitBitmap: (Bitmap) -> Unit,
+    onDeletePortrait: (String) -> Unit,
     onAttachPortraitToHero: (CharacterSheet, String) -> Unit
 ) {
     var subTab by remember(initialTab) { mutableIntStateOf(initialTab) }
@@ -102,7 +96,7 @@ fun ForgeScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            listOf("Homebrew Forge", "AI Art Studio").forEachIndexed { idx, label ->
+            listOf("Homebrew Forge", "Portrait Vault").forEachIndexed { idx, label ->
                 SegmentedButton(
                     selected = subTab == idx,
                     onClick = { subTab = idx },
@@ -116,18 +110,16 @@ fun ForgeScreen(
         if (subTab == 0) {
             HomebrewForgeTab(
                 homebrewState = homebrewState,
-                loadArtBitmap = loadArtBitmap,
                 onCreateHomebrew = onCreateHomebrew,
                 onDeleteHomebrew = onDeleteHomebrew
             )
         } else {
-            AiArtStudioTab(
-                artState = artState,
+            PortraitVaultTab(
                 savedArtFiles = savedArtFiles,
                 characters = characters,
                 loadArtBitmap = loadArtBitmap,
-                onGenerateArt = onGenerateArt,
-                onEditArt = onEditArt,
+                onSavePortraitBitmap = onSavePortraitBitmap,
+                onDeletePortrait = onDeletePortrait,
                 onAttachPortraitToHero = onAttachPortraitToHero
             )
         }
@@ -138,7 +130,6 @@ fun ForgeScreen(
 @Composable
 private fun HomebrewForgeTab(
     homebrewState: UiState<List<HomebrewEntry>>,
-    loadArtBitmap: (String) -> Bitmap?,
     onCreateHomebrew: (HomebrewEntry) -> Unit,
     onDeleteHomebrew: (String) -> Unit
 ) {
@@ -347,21 +338,16 @@ private fun HomebrewForgeTab(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AiArtStudioTab(
-    artState: ImageGenUiState,
+private fun PortraitVaultTab(
     savedArtFiles: List<String>,
     characters: List<CharacterSheet>,
     loadArtBitmap: (String) -> Bitmap?,
-    onGenerateArt: (prompt: String, stylePreset: String) -> Unit,
-    onEditArt: (Bitmap, String) -> Unit,
+    onSavePortraitBitmap: (Bitmap) -> Unit,
+    onDeletePortrait: (String) -> Unit,
     onAttachPortraitToHero: (CharacterSheet, String) -> Unit
 ) {
     val context = LocalContext.current
-    var prompt by remember { mutableStateOf("") }
-    var stylePreset by remember { mutableStateOf("Dark Fantasy Oil Painting") }
-    var selectedSourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showAttachDialog by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -369,18 +355,20 @@ private fun AiArtStudioTab(
     ) { uri ->
         if (uri != null) {
             val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
-                    decoder.isMutableRequired = true
-                }
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
             } else {
                 @Suppress("DEPRECATION")
                 MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
             }
-            selectedSourceBitmap = bmp
+            onSavePortraitBitmap(bmp)
         }
     }
 
-    val styles = listOf("Dark Fantasy Oil Painting", "Ink & Parchment Map", "Arcane Item Illustration", "Heroic Character Portrait")
+    val bundledPresets = listOf(
+        "Campaign Tome" to R.drawable.img_hero_campaign,
+        "Dungeon Delve" to R.drawable.img_solo_quest,
+        "Arcane Anvil" to R.drawable.img_homebrew_forge
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -388,181 +376,61 @@ private fun AiArtStudioTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("AI Portrait & Scene Studio", style = MaterialTheme.typography.headlineMedium)
+            Text("Local Portrait Vault", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Create or edit D&D portraits, magic item art, and battle scenes powered by gemini-nano-banana-2.1.",
+                "Import character art from your device gallery or save bundled artwork offline to attach to any hero.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         item {
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                label = { Text(if (selectedSourceBitmap == null) "Describe artwork to create" else "Describe how to edit the selected image") },
-                placeholder = { Text("e.g., Tiefling paladin in gilded obsidian plate holding a glowing sunblade") },
-                minLines = 2,
+            Button(
+                onClick = {
+                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("art_prompt_input")
-            )
-        }
-
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                styles.forEach { st ->
-                    FilterChip(
-                        selected = stylePreset == st,
-                        onClick = { stylePreset = st },
-                        label = { Text(st) }
-                    )
-                }
-            }
-        }
-
-        if (selectedSourceBitmap != null) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                bitmap = selectedSourceBitmap!!.asImageBitmap(),
-                                contentDescription = "Source image to edit",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Editing selected image", style = MaterialTheme.typography.labelLarge)
-                        }
-                        TextButton(onClick = { selectedSourceBitmap = null }) { Text("Clear") }
-                    }
-                }
+                    .testTag("pick_portrait_button")
+            ) {
+                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Import Photo from Device")
             }
         }
 
         item {
+            Text("Bundled Fantasy Presets", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pick Image")
-                }
-
-                Button(
-                    onClick = {
-                        val src = selectedSourceBitmap
-                        if (src != null) {
-                            onEditArt(src, prompt)
-                        } else {
-                            onGenerateArt(prompt, stylePreset)
-                        }
-                    },
-                    enabled = artState !is ImageGenUiState.Loading,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("generate_art_button")
-                ) {
-                    Icon(
-                        if (selectedSourceBitmap != null) Icons.Default.Edit else Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (selectedSourceBitmap != null) "Edit Art" else "Create Art")
-                }
-            }
-        }
-
-        item {
-            when (artState) {
-                is ImageGenUiState.Idle -> {}
-                is ImageGenUiState.Loading -> {
+                bundledPresets.forEach { (label, resId) ->
                     Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                val bmp = BitmapFactory.decodeResource(context.resources, resId)
+                                if (bmp != null) onSavePortraitBitmap(bmp)
+                            },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator()
-                            Text("Conjuring artwork with gemini-nano-banana-2.1 (30–60s)...", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-                is ImageGenUiState.Error -> {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = artState.message,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                }
-                is ImageGenUiState.Success -> {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Image(
-                                bitmap = artState.bitmap.asImageBitmap(),
-                                contentDescription = "Generated artwork",
-                                contentScale = ContentScale.FillWidth,
+                                painter = painterResource(id = resId),
+                                contentDescription = label,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .height(88.dp)
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { selectedSourceBitmap = artState.bitmap },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Remix This")
-                                }
-                                if (characters.isNotEmpty()) {
-                                    Button(
-                                        onClick = { showAttachDialog = artState.savedFileName },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Use as Portrait")
-                                    }
-                                }
-                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(8.dp)
+                            )
                         }
                     }
                 }
@@ -571,29 +439,43 @@ private fun AiArtStudioTab(
 
         if (savedArtFiles.isNotEmpty()) {
             item {
-                Text("Saved Gallery (Tap to Edit or Attach)", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    savedArtFiles.forEach { fileName ->
-                        val bmp = remember(fileName) { loadArtBitmap(fileName) }
-                        if (bmp != null) {
-                            Box(
+                Text("Saved Portraits", style = MaterialTheme.typography.titleMedium)
+            }
+            items(savedArtFiles, key = { it }) { fileName ->
+                val bmp = remember(fileName) { loadArtBitmap(fileName) }
+                if (bmp != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Saved portrait",
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(96.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { selectedSourceBitmap = bmp }
-                            ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Saved artwork $fileName",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (characters.isNotEmpty()) {
+                                    FilledTonalButton(onClick = { showAttachDialog = fileName }) {
+                                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Assign")
+                                    }
+                                }
+                                OutlinedButton(onClick = { onDeletePortrait(fileName) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete portrait", modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }

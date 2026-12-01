@@ -1,471 +1,319 @@
 package com.example.data.repository
 
 import android.content.Context
-import com.example.R
-import com.example.data.firebase.OperationType
-import com.example.data.firebase.handleFirestoreError
+import com.example.data.local.LoreforgeDao
+import com.example.data.local.LoreforgeDatabase
 import com.example.data.model.Campaign
 import com.example.data.model.CampaignMessage
 import com.example.data.model.CharacterSheet
-import com.example.data.model.Combatant
 import com.example.data.model.Encounter
 import com.example.data.model.HomebrewEntry
 import com.example.data.model.MessageSender
 import com.example.data.model.QuestStatus
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class LoreforgeRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = com.google.firebase.Firebase.auth
+    private val dao: LoreforgeDao
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        LoreforgeDatabase.getInstance(context).loreforgeDao()
     )
-
-    private fun requireUserId(expectedUserId: String): String {
-        val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
-        check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user access." }
-        return uid
-    }
 
     // --- CHARACTERS ---
 
-    fun observeCharacters(userId: String): Flow<List<CharacterSheet>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/characters"
-        emitAll(
-            db.collection("users").document(uid).collection("characters")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        CharacterSheet::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeCharacters(): Flow<List<CharacterSheet>> = dao.observeCharacters()
 
-    suspend fun createCharacter(userId: String, sheet: CharacterSheet): Result<String> {
-        var docPath = "users/$userId/characters"
+    suspend fun createCharacter(sheet: CharacterSheet): Result<String> {
         return try {
-            val uid = requireUserId(userId)
             require(sheet.name.isNotBlank()) { "Character name cannot be empty." }
-            val docRef = db.collection("users").document(uid).collection("characters").document()
-            docPath = docRef.path
-            docRef.set(sheet.toCreateMap(uid)).await()
-            Result.success(docRef.id)
+            val now = System.currentTimeMillis()
+            val id = sheet.id.ifBlank { UUID.randomUUID().toString() }
+            val normalized = sheet.copy(
+                id = id,
+                name = sheet.name.trim().take(80),
+                race = sheet.race.trim().take(50),
+                charClass = sheet.charClass.trim().take(50),
+                subclass = sheet.subclass.trim().take(80),
+                level = sheet.level.coerceIn(1, 20),
+                proficiencyBonus = ((sheet.level.coerceIn(1, 20) - 1) / 4 + 2),
+                maxHp = sheet.maxHp.coerceIn(1, 999),
+                currentHp = sheet.currentHp.coerceIn(0, 999),
+                tempHp = sheet.tempHp.coerceIn(0, 999),
+                armorClass = sheet.armorClass.coerceIn(1, 40),
+                createdAt = now,
+                updatedAt = now
+            )
+            dao.upsertCharacter(normalized)
+            Result.success(id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun updateCharacterFields(
-        userId: String,
         characterId: String,
         updates: Map<String, Any>
     ): Result<Unit> {
-        val docPath = "users/$userId/characters/$characterId"
         return try {
-            val uid = requireUserId(userId)
             require(characterId.isNotBlank()) { "Character ID must not be blank." }
-            val payload = updates.toMutableMap().apply {
-                remove("id")
-                remove("userId")
-                remove("createdAt")
-                put("updatedAt", FieldValue.serverTimestamp())
-            }
-            db.collection("users").document(uid).collection("characters")
-                .document(characterId)
-                .update(payload)
-                .await()
+            val current = dao.getCharacterById(characterId)
+                ?: return Result.failure(IllegalStateException("Character not found."))
+            val updated = applyCharacterUpdates(current, updates)
+            dao.upsertCharacter(updated)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteCharacter(userId: String, characterId: String): Result<Unit> {
-        val docPath = "users/$userId/characters/$characterId"
+    suspend fun deleteCharacter(characterId: String): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
             require(characterId.isNotBlank()) { "Character ID must not be blank." }
-            db.collection("users").document(uid).collection("characters")
-                .document(characterId)
-                .delete()
-                .await()
+            dao.deleteCharacterById(characterId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun applyCharacterUpdates(
+        sheet: CharacterSheet,
+        updates: Map<String, Any>
+    ): CharacterSheet {
+        var next = sheet
+        updates.forEach { (key, value) ->
+            next = when (key) {
+                "name" -> next.copy(name = (value as? String)?.trim()?.take(80) ?: next.name)
+                "race" -> next.copy(race = (value as? String)?.trim()?.take(50) ?: next.race)
+                "charClass" -> next.copy(charClass = (value as? String)?.trim()?.take(50) ?: next.charClass)
+                "subclass" -> next.copy(subclass = (value as? String)?.trim()?.take(80) ?: next.subclass)
+                "level" -> next.copy(level = (value as? Number)?.toInt()?.coerceIn(1, 20) ?: next.level)
+                "background" -> next.copy(background = (value as? String)?.trim()?.take(60) ?: next.background)
+                "alignment" -> next.copy(alignment = (value as? String)?.trim()?.take(40) ?: next.alignment)
+                "fightingStyles" -> next.copy(fightingStyles = (value as? List<String>)?.take(10) ?: next.fightingStyles)
+                "strength" -> next.copy(strength = (value as? Number)?.toInt()?.coerceIn(1, 30) ?: next.strength)
+                "dexterity" -> next.copy(dexterity = (value as? Number)?.toInt()?.coerceIn(1, 30) ?: next.dexterity)
+                "constitution" -> next.copy(constitution = (value as? Number)?.toInt()?.coerceIn(1, 30) ?: next.constitution)
+                "intelligence" -> next.copy(intelligence = (value as? Number)?.toInt()?.coerceIn(1, 30) ?: next.intelligence)
+                "wisdom" -> next.copy(wisdom = (value as? Number)?.toInt()?.coerceIn(1, 30) ?: next.wisdom)
+                "charisma" -> next.copy(charisma = (value as? Number)?.toInt()?.coerceIn(1, 30) ?: next.charisma)
+                "maxHp" -> next.copy(maxHp = (value as? Number)?.toInt()?.coerceIn(1, 999) ?: next.maxHp)
+                "currentHp" -> next.copy(currentHp = (value as? Number)?.toInt()?.coerceIn(0, 999) ?: next.currentHp)
+                "tempHp" -> next.copy(tempHp = (value as? Number)?.toInt()?.coerceIn(0, 999) ?: next.tempHp)
+                "armorClass" -> next.copy(armorClass = (value as? Number)?.toInt()?.coerceIn(1, 40) ?: next.armorClass)
+                "speed" -> next.copy(speed = (value as? Number)?.toInt()?.coerceIn(0, 120) ?: next.speed)
+                "proficiencyBonus" -> next.copy(proficiencyBonus = (value as? Number)?.toInt()?.coerceIn(2, 6) ?: next.proficiencyBonus)
+                "inspired" -> next.copy(inspired = (value as? Boolean) ?: next.inspired)
+                "deathSaveSuccesses" -> next.copy(deathSaveSuccesses = (value as? Number)?.toInt()?.coerceIn(0, 3) ?: next.deathSaveSuccesses)
+                "deathSaveFailures" -> next.copy(deathSaveFailures = (value as? Number)?.toInt()?.coerceIn(0, 3) ?: next.deathSaveFailures)
+                "skillProficiencies" -> next.copy(skillProficiencies = (value as? List<String>)?.take(20) ?: next.skillProficiencies)
+                "savingThrowProficiencies" -> next.copy(savingThrowProficiencies = (value as? List<String>)?.take(6) ?: next.savingThrowProficiencies)
+                "cantrips" -> next.copy(cantrips = (value as? List<String>)?.take(15) ?: next.cantrips)
+                "preparedSpells" -> next.copy(preparedSpells = (value as? List<String>)?.take(40) ?: next.preparedSpells)
+                "spellSlotsMax" -> next.copy(spellSlotsMax = (value as? Number)?.toInt()?.coerceIn(0, 30) ?: next.spellSlotsMax)
+                "spellSlotsUsed" -> next.copy(spellSlotsUsed = (value as? Number)?.toInt()?.coerceIn(0, 30) ?: next.spellSlotsUsed)
+                "wildShapesMax" -> next.copy(wildShapesMax = (value as? Number)?.toInt()?.coerceIn(0, 10) ?: next.wildShapesMax)
+                "wildShapesUsed" -> next.copy(wildShapesUsed = (value as? Number)?.toInt()?.coerceIn(0, 10) ?: next.wildShapesUsed)
+                "goldPieces" -> next.copy(goldPieces = (value as? Number)?.toInt()?.coerceIn(0, 9999999) ?: next.goldPieces)
+                "equipment" -> next.copy(equipment = (value as? List<String>)?.take(60) ?: next.equipment)
+                "features" -> next.copy(features = (value as? List<String>)?.take(50) ?: next.features)
+                "notes" -> next.copy(notes = (value as? String)?.take(4000) ?: next.notes)
+                "portraitFileName" -> next.copy(portraitFileName = (value as? String)?.take(200) ?: next.portraitFileName)
+                else -> next
+            }
+        }
+        return next.copy(updatedAt = System.currentTimeMillis())
     }
 
     // --- HOMEBREW FORGE ---
 
-    fun observeHomebrew(userId: String): Flow<List<HomebrewEntry>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/homebrew"
-        emitAll(
-            db.collection("users").document(uid).collection("homebrew")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        HomebrewEntry::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeHomebrew(): Flow<List<HomebrewEntry>> = dao.observeHomebrew()
 
-    suspend fun createHomebrew(userId: String, entry: HomebrewEntry): Result<String> {
-        var docPath = "users/$userId/homebrew"
+    suspend fun createHomebrew(entry: HomebrewEntry): Result<String> {
         return try {
-            val uid = requireUserId(userId)
             require(entry.name.isNotBlank()) { "Homebrew name cannot be empty." }
-            val docRef = db.collection("users").document(uid).collection("homebrew").document()
-            docPath = docRef.path
-            docRef.set(entry.toCreateMap(uid)).await()
-            Result.success(docRef.id)
+            val now = System.currentTimeMillis()
+            val id = entry.id.ifBlank { UUID.randomUUID().toString() }
+            dao.upsertHomebrew(
+                entry.copy(
+                    id = id,
+                    name = entry.name.trim().take(80),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            Result.success(id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun updateHomebrewFields(
-        userId: String,
-        entryId: String,
-        updates: Map<String, Any>
-    ): Result<Unit> {
-        val docPath = "users/$userId/homebrew/$entryId"
+    suspend fun deleteHomebrew(entryId: String): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
-            require(entryId.isNotBlank()) { "Homebrew ID must not be blank." }
-            val payload = updates.toMutableMap().apply {
-                remove("id")
-                remove("userId")
-                remove("createdAt")
-                put("updatedAt", FieldValue.serverTimestamp())
-            }
-            db.collection("users").document(uid).collection("homebrew")
-                .document(entryId)
-                .update(payload)
-                .await()
+            dao.deleteHomebrewById(entryId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteHomebrew(userId: String, entryId: String): Result<Unit> {
-        val docPath = "users/$userId/homebrew/$entryId"
-        return try {
-            val uid = requireUserId(userId)
-            db.collection("users").document(uid).collection("homebrew")
-                .document(entryId)
-                .delete()
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
-        }
-    }
+    // --- OFFLINE QUEST JOURNAL ---
 
-    // --- SOLO & DM CAMPAIGNS ---
+    fun observeCampaigns(): Flow<List<Campaign>> = dao.observeCampaigns()
 
-    fun observeCampaigns(userId: String): Flow<List<Campaign>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/campaigns"
-        emitAll(
-            db.collection("users").document(uid).collection("campaigns")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        Campaign::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
-
-    fun observeCampaignMessages(userId: String, campaignId: String): Flow<List<CampaignMessage>> = flow {
-        val uid = requireUserId(userId)
-        require(campaignId.isNotBlank()) { "Campaign ID must not be blank." }
-        val path = "users/$uid/campaigns/$campaignId/messages"
-        emitAll(
-            db.collection("users").document(uid).collection("campaigns")
-                .document(campaignId).collection("messages")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        CampaignMessage::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeCampaignMessages(campaignId: String): Flow<List<CampaignMessage>> =
+        dao.observeCampaignMessages(campaignId)
 
     suspend fun createCampaignWithOpening(
-        userId: String,
         campaign: Campaign,
         openingMessage: CampaignMessage
     ): Result<String> {
-        var docPath = "users/$userId/campaigns"
         return try {
-            val uid = requireUserId(userId)
             require(campaign.title.isNotBlank()) { "Campaign title cannot be empty." }
-            val campRef = db.collection("users").document(uid).collection("campaigns").document()
-            docPath = campRef.path
-            val msgRef = campRef.collection("messages").document()
-            val batch = db.batch()
-            batch.set(campRef, campaign.copy(turnCount = 1, questStatus = QuestStatus.ACTIVE.name).toCreateMap(uid))
-            batch.set(
-                msgRef,
-                openingMessage.copy(campaignId = campRef.id, sender = MessageSender.DM.name).toCreateMap(uid)
+            val now = System.currentTimeMillis()
+            val campId = campaign.id.ifBlank { UUID.randomUUID().toString() }
+            val msgId = openingMessage.id.ifBlank { UUID.randomUUID().toString() }
+            dao.createCampaignWithOpening(
+                campaign = campaign.copy(
+                    id = campId,
+                    turnCount = 1,
+                    questStatus = QuestStatus.ACTIVE.name,
+                    createdAt = now,
+                    updatedAt = now
+                ),
+                openingMessage = openingMessage.copy(
+                    id = msgId,
+                    campaignId = campId,
+                    sender = MessageSender.DM.name,
+                    createdAt = now,
+                    updatedAt = now
+                )
             )
-            batch.commit().await()
-            Result.success(campRef.id)
+            Result.success(campId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun appendCampaignTurn(
-        userId: String,
         campaignId: String,
         message: CampaignMessage,
         newTurnCount: Int? = null,
         updatedSummary: String? = null
     ): Result<Unit> {
-        val docPath = "users/$userId/campaigns/$campaignId/messages"
         return try {
-            val uid = requireUserId(userId)
             require(campaignId.isNotBlank()) { "Campaign ID must not be blank." }
-            val campRef = db.collection("users").document(uid).collection("campaigns").document(campaignId)
-            val msgRef = campRef.collection("messages").document()
-            val batch = db.batch()
-            batch.set(msgRef, message.copy(campaignId = campaignId).toCreateMap(uid))
-            if (newTurnCount != null || updatedSummary != null) {
-                val campUpdates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
-                if (newTurnCount != null) campUpdates["turnCount"] = newTurnCount.coerceIn(0, 10000)
-                if (updatedSummary != null) campUpdates["summary"] = updatedSummary.take(1000)
-                batch.update(campRef, campUpdates)
-            }
-            batch.commit().await()
+            val now = System.currentTimeMillis()
+            val msgId = message.id.ifBlank { UUID.randomUUID().toString() }
+            dao.appendCampaignTurn(
+                message = message.copy(
+                    id = msgId,
+                    campaignId = campaignId,
+                    createdAt = now,
+                    updatedAt = now
+                ),
+                campaignId = campaignId,
+                newTurnCount = newTurnCount,
+                updatedSummary = updatedSummary
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun completeCampaign(userId: String, campaignId: String, finalSummary: String): Result<Unit> {
-        val docPath = "users/$userId/campaigns/$campaignId"
+    suspend fun completeCampaign(campaignId: String, finalSummary: String): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
-            db.collection("users").document(uid).collection("campaigns")
-                .document(campaignId)
-                .update(
-                    mapOf(
-                        "questStatus" to QuestStatus.COMPLETED.name,
-                        "summary" to finalSummary.take(1000),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            val current = dao.getCampaignById(campaignId)
+                ?: return Result.failure(IllegalStateException("Campaign not found."))
+            dao.upsertCampaign(
+                current.copy(
+                    questStatus = QuestStatus.COMPLETED.name,
+                    summary = finalSummary.take(1000),
+                    updatedAt = System.currentTimeMillis()
                 )
-                .await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteCampaign(userId: String, campaignId: String): Result<Unit> {
-        val docPath = "users/$userId/campaigns/$campaignId"
+    suspend fun deleteCampaign(campaignId: String): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
-            db.collection("users").document(uid).collection("campaigns")
-                .document(campaignId)
-                .delete()
-                .await()
+            dao.deleteCampaignById(campaignId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
 
     // --- DM ENCOUNTERS ---
 
-    fun observeEncounters(userId: String): Flow<List<Encounter>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/encounters"
-        emitAll(
-            db.collection("users").document(uid).collection("encounters")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.documents.map { doc ->
-                        val rawCombatants = (doc.get("combatants") as? List<*>)
-                            ?.mapNotNull { item ->
-                                @Suppress("UNCHECKED_CAST")
-                                (item as? Map<String, Any?>)?.let { Combatant.fromRawMap(it) }
-                            } ?: emptyList()
-                        Encounter(
-                            id = doc.id,
-                            userId = doc.getString("userId") ?: "",
-                            name = doc.getString("name") ?: "Encounter",
-                            round = (doc.getLong("round") ?: 1L).toInt(),
-                            activeIndex = (doc.getLong("activeIndex") ?: 0L).toInt(),
-                            combatants = rawCombatants,
-                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        )
-                    }
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeEncounters(): Flow<List<Encounter>> = dao.observeEncounters()
 
-    suspend fun createEncounter(userId: String, encounter: Encounter): Result<String> {
-        var docPath = "users/$userId/encounters"
+    suspend fun createEncounter(encounter: Encounter): Result<String> {
         return try {
-            val uid = requireUserId(userId)
             require(encounter.name.isNotBlank()) { "Encounter name cannot be empty." }
-            val docRef = db.collection("users").document(uid).collection("encounters").document()
-            docPath = docRef.path
-            docRef.set(encounter.toCreateMap(uid)).await()
-            Result.success(docRef.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updateEncounter(userId: String, encounter: Encounter): Result<Unit> {
-        val docPath = "users/$userId/encounters/${encounter.id}"
-        return try {
-            val uid = requireUserId(userId)
-            require(encounter.id.isNotBlank()) { "Encounter ID must not be blank." }
-            db.collection("users").document(uid).collection("encounters")
-                .document(encounter.id)
-                .update(
-                    mapOf(
-                        "name" to encounter.name.trim().take(80),
-                        "round" to encounter.round.coerceIn(1, 999),
-                        "activeIndex" to encounter.activeIndex.coerceIn(0, 49),
-                        "combatants" to encounter.combatants.take(30).map { it.toMap() },
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            val now = System.currentTimeMillis()
+            val id = encounter.id.ifBlank { UUID.randomUUID().toString() }
+            dao.upsertEncounter(
+                encounter.copy(
+                    id = id,
+                    name = encounter.name.trim().take(80),
+                    createdAt = now,
+                    updatedAt = now
                 )
-                .await()
-            Result.success(Unit)
+            )
+            Result.success(id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteEncounter(userId: String, encounterId: String): Result<Unit> {
-        val docPath = "users/$userId/encounters/$encounterId"
+    suspend fun updateEncounter(encounter: Encounter): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
-            db.collection("users").document(uid).collection("encounters")
-                .document(encounterId)
-                .delete()
-                .await()
+            require(encounter.id.isNotBlank()) { "Encounter ID must not be blank." }
+            dao.upsertEncounter(encounter.copy(updatedAt = System.currentTimeMillis()))
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
 
-    private fun logStreamErrorIfActive(
-        error: Throwable,
-        operationType: OperationType,
-        path: String,
-        uid: String
-    ) {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-            handleFirestoreError(exceptionToLog, operationType, path)
+    suspend fun deleteEncounter(encounterId: String): Result<Unit> {
+        return try {
+            dao.deleteEncounterById(encounterId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }

@@ -42,7 +42,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -91,10 +90,9 @@ fun QuestsScreen(
     encountersState: UiState<List<Encounter>>,
     characters: List<CharacterSheet>,
     quickActions: List<String>,
-    dmThinking: Boolean,
     onSelectCampaign: (String?) -> Unit,
     onStartSoloCampaign: (title: String, setting: String, hook: String, hero: CharacterSheet?) -> Unit,
-    onSendSoloAction: (Campaign, CharacterSheet?, List<CampaignMessage>, String, String) -> Unit,
+    onSendSoloAction: (Campaign, String, String, Boolean) -> Unit,
     onCompleteCampaign: (String, String) -> Unit,
     onDeleteCampaign: (String) -> Unit,
     onCreateEncounter: (String, List<Combatant>) -> Unit,
@@ -113,16 +111,15 @@ fun QuestsScreen(
             hero = hero,
             messages = messages,
             quickActions = quickActions,
-            dmThinking = dmThinking,
             onBack = { onSelectCampaign(null) },
-            onSendAction = { text, roll -> onSendSoloAction(activeCampaign, hero, messages, text, roll) },
+            onSendAction = { text, roll, oracle -> onSendSoloAction(activeCampaign, text, roll, oracle) },
             onCompleteQuest = { onCompleteCampaign(activeCampaign.id, activeCampaign.summary) },
             onRollSkillCheck = onRollSkillCheck
         )
         return
     }
 
-    var subTab by remember { mutableIntStateOf(0) } // 0 = Solo AI Quests, 1 = DM Encounters
+    var subTab by remember { mutableIntStateOf(0) } // 0 = Solo Quest Journal, 1 = DM Tracker
 
     Column(modifier = Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(
@@ -130,7 +127,7 @@ fun QuestsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            listOf("Solo AI Quests", "DM Tracker").forEachIndexed { idx, label ->
+            listOf("Quest Journal", "DM Tracker").forEachIndexed { idx, label ->
                 SegmentedButton(
                     selected = subTab == idx,
                     onClick = { subTab = idx },
@@ -145,7 +142,6 @@ fun QuestsScreen(
             SoloQuestsLobby(
                 campaignsState = campaignsState,
                 characters = characters,
-                dmThinking = dmThinking,
                 onSelectCampaign = { onSelectCampaign(it.id) },
                 onStartSoloCampaign = onStartSoloCampaign,
                 onDeleteCampaign = onDeleteCampaign
@@ -167,7 +163,6 @@ fun QuestsScreen(
 private fun SoloQuestsLobby(
     campaignsState: UiState<List<Campaign>>,
     characters: List<CharacterSheet>,
-    dmThinking: Boolean,
     onSelectCampaign: (Campaign) -> Unit,
     onStartSoloCampaign: (String, String, String, CharacterSheet?) -> Unit,
     onDeleteCampaign: (String) -> Unit
@@ -189,7 +184,7 @@ private fun SoloQuestsLobby(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_solo_quest),
-                    contentDescription = "Solo AI Dungeon Master Quest Banner",
+                    contentDescription = "Solo Quest Journal Banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -207,8 +202,8 @@ private fun SoloQuestsLobby(
                         .align(Alignment.BottomStart)
                         .padding(16.dp)
                 ) {
-                    Text("Solo AI Dungeon Master", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("Learn 5e basics or run a full solo delve anytime — no group required.", style = MaterialTheme.typography.bodySmall)
+                    Text("Offline Quest & Oracle", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("Run solo delves with rollable Oracle prompts & skill checks anytime offline.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -235,7 +230,7 @@ private fun SoloQuestsLobby(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Starter Solo Campaigns", style = MaterialTheme.typography.titleMedium)
+                Text("Starter Quests", style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { showCustomQuestDialog = true }) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -261,16 +256,11 @@ private fun SoloQuestsLobby(
                     Text(starter.hook, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(
                         onClick = { onStartSoloCampaign(starter.title, starter.setting, starter.hook, selectedHero) },
-                        enabled = !dmThinking,
                         modifier = Modifier.testTag("start_quest_${starter.title}")
                     ) {
-                        if (dmThinking) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        } else {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Begin Quest")
-                        }
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Begin Quest")
                     }
                 }
             }
@@ -280,7 +270,7 @@ private fun SoloQuestsLobby(
             is UiState.Success -> {
                 if (campaignsState.data.isNotEmpty()) {
                     item {
-                        Text("Active & Past Quests", style = MaterialTheme.typography.titleMedium)
+                        Text("Saved Quests", style = MaterialTheme.typography.titleMedium)
                     }
                     items(campaignsState.data, key = { it.id }) { camp ->
                         Card(
@@ -306,7 +296,7 @@ private fun SoloQuestsLobby(
                                     )
                                 }
                                 IconButton(onClick = { onDeleteCampaign(camp.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete campaign")
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete quest")
                                 }
                             }
                         }
@@ -324,7 +314,7 @@ private fun SoloQuestsLobby(
         var hook by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCustomQuestDialog = false },
-            title = { Text("Create Custom Solo Quest") },
+            title = { Text("Create Custom Quest") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Quest Title") }, singleLine = true)
@@ -359,9 +349,8 @@ private fun SoloCampaignPlayView(
     hero: CharacterSheet?,
     messages: List<CampaignMessage>,
     quickActions: List<String>,
-    dmThinking: Boolean,
     onBack: () -> Unit,
-    onSendAction: (actionText: String, rollSummary: String) -> Unit,
+    onSendAction: (actionText: String, rollSummary: String, rollOracle: Boolean) -> Unit,
     onCompleteQuest: () -> Unit,
     onRollSkillCheck: (Int, Int, String, RollMode) -> DiceRollResult
 ) {
@@ -404,10 +393,6 @@ private fun SoloCampaignPlayView(
             }
         )
 
-        if (dmThinking) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -431,7 +416,7 @@ private fun SoloCampaignPlayView(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = when (msg.sender) {
-                                MessageSender.DM.name -> "Dungeon Master"
+                                MessageSender.DM.name -> "Tabletop Oracle"
                                 MessageSender.ROLL.name -> "Dice Check"
                                 else -> campaign.characterName.ifBlank { "Player" }
                             },
@@ -463,10 +448,10 @@ private fun SoloCampaignPlayView(
                             val roll = onRollSkillCheck(20, mod, latestSuggestedCheck, RollMode.NORMAL)
                             onSendAction(
                                 "I attempt $latestSuggestedCheck.",
-                                "Rolled ${roll.total} (${roll.formula})"
+                                "Rolled ${roll.total} (${roll.formula})",
+                                true
                             )
                         },
-                        enabled = !dmThinking,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -479,7 +464,7 @@ private fun SoloCampaignPlayView(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         quickActions.forEach { act ->
                             AssistChip(
-                                onClick = { if (!dmThinking) onSendAction(act, "") },
+                                onClick = { onSendAction(act, "", true) },
                                 label = { Text(act, maxLines = 1) }
                             )
                         }
@@ -494,7 +479,7 @@ private fun SoloCampaignPlayView(
                     OutlinedTextField(
                         value = actionInput,
                         onValueChange = { actionInput = it },
-                        placeholder = { Text("What does your hero do?") },
+                        placeholder = { Text("Log action & roll Oracle...") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -502,12 +487,12 @@ private fun SoloCampaignPlayView(
                     )
                     IconButton(
                         onClick = {
-                            if (actionInput.isNotBlank() && !dmThinking) {
-                                onSendAction(actionInput.trim(), "")
+                            if (actionInput.isNotBlank()) {
+                                onSendAction(actionInput.trim(), "", true)
                                 actionInput = ""
                             }
                         },
-                        enabled = !dmThinking && actionInput.isNotBlank(),
+                        enabled = actionInput.isNotBlank(),
                         modifier = Modifier.testTag("solo_send_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send action", tint = MaterialTheme.colorScheme.primary)

@@ -25,9 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Star
@@ -189,8 +189,8 @@ fun CharacterSheetScreen(
                                             )
                                         } else {
                                             Icon(
-                                                Icons.Default.AutoAwesome,
-                                                contentDescription = "Generate AI Portrait",
+                                                Icons.Default.Image,
+                                                contentDescription = "Set Hero Portrait",
                                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                                             )
                                         }
@@ -210,8 +210,8 @@ fun CharacterSheetScreen(
                                         Spacer(modifier = Modifier.height(6.dp))
                                         AssistChip(
                                             onClick = { onOpenArtForgeForHero(hero) },
-                                            label = { Text("AI Portrait") },
-                                            leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                            label = { Text("Set Portrait") },
+                                            leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                         )
                                     }
                                     IconButton(

@@ -3,23 +3,18 @@ package com.example.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -33,18 +28,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,15 +43,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.signOut
-import com.example.data.model.CharacterSheet
 import com.example.data.model.UiState
 import com.example.ui.components.DiceRollerSheet
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CharacterBuilderScreen
 import com.example.ui.screens.CharacterSheetScreen
 import com.example.ui.screens.ForgeScreen
@@ -69,10 +55,6 @@ import com.example.ui.screens.HeroesScreen
 import com.example.ui.screens.QuestsScreen
 import com.example.ui.theme.LoreforgeTheme
 import com.example.viewmodel.LoreforgeViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 
 enum class TopDestination(val label: String, val icon: ImageVector) {
     HEROES("Heroes", Icons.Default.Groups),
@@ -83,82 +65,22 @@ enum class TopDestination(val label: String, val icon: ImageVector) {
 
 @Composable
 fun AppContent() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    val firebaseReady = remember(context) {
-        FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
-    }
-    var currentUser by remember {
-        mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
-    }
     var darkTheme by remember { mutableStateOf(true) }
 
-    DisposableEffect(firebaseReady) {
-        if (firebaseReady) {
-            val listener = FirebaseAuth.AuthStateListener { auth ->
-                currentUser = auth.currentUser
-            }
-            Firebase.auth.addAuthStateListener(listener)
-            onDispose { Firebase.auth.removeAuthStateListener(listener) }
-        } else {
-            onDispose {}
-        }
-    }
-
-    LaunchedEffect(firebaseReady) {
-        if (firebaseReady && Firebase.auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
     LoreforgeTheme(darkTheme = darkTheme) {
-        val user = currentUser
-        if (user == null) {
-            AuthScreen(
-                onAuthSuccess = {
-                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
-                }
-            )
-        } else {
-            key(user.uid) {
-                AuthenticatedLoreforgeShell(
-                    uid = user.uid,
-                    userDisplayName = user.displayName ?: user.email ?: "Adventurer",
-                    darkTheme = darkTheme,
-                    onToggleTheme = { darkTheme = !darkTheme },
-                    onSignOut = {
-                        signOut(credentialManager, scope) {
-                            currentUser = null
-                        }
-                    }
-                )
-            }
-        }
+        LoreforgeShell(
+            onToggleTheme = { darkTheme = !darkTheme }
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedLoreforgeShell(
-    uid: String,
-    userDisplayName: String,
-    darkTheme: Boolean,
-    onToggleTheme: () -> Unit,
-    onSignOut: () -> Unit
+private fun LoreforgeShell(
+    onToggleTheme: () -> Unit
 ) {
     val context = LocalContext.current
-    val vm: LoreforgeViewModel = viewModel(
-        key = uid,
-        factory = LoreforgeViewModel.provideFactory(uid)
-    )
+    val vm: LoreforgeViewModel = viewModel(factory = LoreforgeViewModel.provideFactory())
 
     val charactersState by vm.charactersState.collectAsStateWithLifecycle()
     val homebrewState by vm.homebrewState.collectAsStateWithLifecycle()
@@ -167,9 +89,6 @@ private fun AuthenticatedLoreforgeShell(
     val campaignMessagesState by vm.campaignMessagesState.collectAsStateWithLifecycle()
     val encountersState by vm.encountersState.collectAsStateWithLifecycle()
     val soloQuickActions by vm.soloQuickActions.collectAsStateWithLifecycle()
-    val dmThinking by vm.dmThinking.collectAsStateWithLifecycle()
-    val oracleState by vm.oracleState.collectAsStateWithLifecycle()
-    val artState by vm.artState.collectAsStateWithLifecycle()
     val savedArtFiles by vm.savedArtFiles.collectAsStateWithLifecycle()
     val diceHistory by vm.diceHistory.collectAsStateWithLifecycle()
     val latestRoll by vm.latestRoll.collectAsStateWithLifecycle()
@@ -182,7 +101,6 @@ private fun AuthenticatedLoreforgeShell(
     var activeHeroId by remember { mutableStateOf<String?>(null) }
     var showBuilder by remember { mutableStateOf(false) }
     var showDiceSheet by remember { mutableStateOf(false) }
-    var showAccountDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -193,7 +111,6 @@ private fun AuthenticatedLoreforgeShell(
 
     val activeHero = characters.firstOrNull { it.id == activeHeroId }
 
-    // Sub-screens with BackHandler
     if (showBuilder) {
         CharacterBuilderScreen(
             onBack = { showBuilder = false },
@@ -253,9 +170,6 @@ private fun AuthenticatedLoreforgeShell(
                     actions = {
                         IconButton(onClick = onToggleTheme, modifier = Modifier.testTag("toggle_theme_button")) {
                             Icon(Icons.Default.Contrast, contentDescription = "Toggle Dark/Parchment Theme")
-                        }
-                        IconButton(onClick = { showAccountDialog = true }, modifier = Modifier.testTag("account_button")) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Account & Sign Out")
                         }
                     }
                 )
@@ -325,9 +239,6 @@ private fun AuthenticatedLoreforgeShell(
                             TopDestination.GRIMOIRE -> GrimoireScreen(
                                 characters = characters,
                                 homebrewEntries = homebrewEntries,
-                                oracleState = oracleState,
-                                onAskOracle = { vm.askRulesOracle(it) },
-                                onClearOracle = { vm.clearOracle() },
                                 onPrepareSpellOnHero = { hero, sp ->
                                     if (sp.level == 0) {
                                         val next = (hero.cantrips + sp.name).distinct().take(15)
@@ -346,13 +257,12 @@ private fun AuthenticatedLoreforgeShell(
                                 encountersState = encountersState,
                                 characters = characters,
                                 quickActions = soloQuickActions,
-                                dmThinking = dmThinking,
                                 onSelectCampaign = { vm.selectCampaign(it) },
                                 onStartSoloCampaign = { title, setting, hook, hero ->
                                     vm.startSoloCampaign(title, setting, hook, hero) {}
                                 },
-                                onSendSoloAction = { camp, hero, msgs, act, roll ->
-                                    vm.sendSoloAction(camp, hero, msgs, act, roll)
+                                onSendSoloAction = { camp, act, roll, rollOracle ->
+                                    vm.sendSoloAction(camp, act, roll, rollOracle)
                                 },
                                 onCompleteCampaign = { id, summary -> vm.completeCampaign(id, summary) },
                                 onDeleteCampaign = { vm.deleteCampaign(it) },
@@ -366,13 +276,12 @@ private fun AuthenticatedLoreforgeShell(
                                 initialTab = forgeSubTab,
                                 homebrewState = homebrewState,
                                 characters = characters,
-                                artState = artState,
                                 savedArtFiles = savedArtFiles,
                                 loadArtBitmap = { vm.loadArtBitmap(it) },
                                 onCreateHomebrew = { vm.createHomebrew(it) },
                                 onDeleteHomebrew = { vm.deleteHomebrew(it) },
-                                onGenerateArt = { p, st -> vm.generateArt(p, st) },
-                                onEditArt = { bmp, instr -> vm.editArt(bmp, instr) },
+                                onSavePortraitBitmap = { bmp -> vm.savePortraitBitmap(bmp) },
+                                onDeletePortrait = { fileName -> vm.deletePortrait(fileName) },
                                 onAttachPortraitToHero = { hero, fileName ->
                                     vm.updateCharacterFields(
                                         hero.id,
@@ -395,23 +304,6 @@ private fun AuthenticatedLoreforgeShell(
             onRoll = { s, c, m, l, mode -> vm.rollDice(s, c, m, l, mode) },
             onClearHistory = { vm.clearDiceHistory() },
             onDismiss = { showDiceSheet = false }
-        )
-    }
-
-    if (showAccountDialog) {
-        AlertDialog(
-            onDismissRequest = { showAccountDialog = false },
-            title = { Text("Adventurer Account") },
-            text = { Text("Signed in as $userDisplayName.\nYour characters, homebrew, and quests sync automatically with offline editing enabled.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAccountDialog = false
-                    onSignOut()
-                }) { Text("Sign Out") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAccountDialog = false }) { Text("Close") }
-            }
         )
     }
 }

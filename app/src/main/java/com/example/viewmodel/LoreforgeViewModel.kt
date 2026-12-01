@@ -9,8 +9,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
-import com.example.data.ai.LoreforgeAiRepository
+import com.example.data.local.ArtStorage
 import com.example.data.model.Campaign
 import com.example.data.model.CampaignMessage
 import com.example.data.model.CampaignMode
@@ -18,17 +17,15 @@ import com.example.data.model.CharacterSheet
 import com.example.data.model.Combatant
 import com.example.data.model.Encounter
 import com.example.data.model.HomebrewEntry
-import com.example.data.model.ImageGenUiState
 import com.example.data.model.MessageSender
 import com.example.data.model.QuestStatus
 import com.example.data.model.UiState
 import com.example.data.repository.LoreforgeRepository
+import com.example.data.srd.OfflineOracleAndRules
 import com.example.utils.DiceEngine
 import com.example.utils.DiceRollResult
 import com.example.utils.PdfExporter
 import com.example.utils.RollMode
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -52,24 +49,23 @@ private const val STOP_TIMEOUT_MILLIS = 5000L
 @OptIn(ExperimentalCoroutinesApi::class)
 class LoreforgeViewModel(
     private val repository: LoreforgeRepository,
-    private val aiRepository: LoreforgeAiRepository,
-    private val currentUserId: String
+    private val artStorage: ArtStorage
 ) : ViewModel() {
 
     val charactersState: StateFlow<UiState<List<CharacterSheet>>> =
-        repository.observeCharacters(currentUserId)
+        repository.observeCharacters()
             .toUiStateFlow("Failed to load characters")
 
     val homebrewState: StateFlow<UiState<List<HomebrewEntry>>> =
-        repository.observeHomebrew(currentUserId)
+        repository.observeHomebrew()
             .toUiStateFlow("Failed to load homebrew")
 
     val campaignsState: StateFlow<UiState<List<Campaign>>> =
-        repository.observeCampaigns(currentUserId)
-            .toUiStateFlow("Failed to load campaigns")
+        repository.observeCampaigns()
+            .toUiStateFlow("Failed to load quests")
 
     val encountersState: StateFlow<UiState<List<Encounter>>> =
-        repository.observeEncounters(currentUserId)
+        repository.observeEncounters()
             .toUiStateFlow("Failed to load encounters")
 
     private val _selectedCampaignId = MutableStateFlow<String?>(null)
@@ -80,26 +76,17 @@ class LoreforgeViewModel(
             if (campId.isNullOrBlank()) {
                 flowOf(UiState.Success(emptyList()))
             } else {
-                repository.observeCampaignMessages(currentUserId, campId)
-                    .toUiStateFlow("Failed to load campaign log")
+                repository.observeCampaignMessages(campId)
+                    .toUiStateFlow("Failed to load quest log")
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
-    private val _soloQuickActions = MutableStateFlow<List<String>>(
-        listOf("Inspect the chamber carefully", "Listen for footsteps", "Ready my weapon")
+    private val _soloQuickActions = MutableStateFlow(
+        listOf("Inspect the surroundings", "Roll the Solo Oracle", "Ready my weapon")
     )
     val soloQuickActions: StateFlow<List<String>> = _soloQuickActions.asStateFlow()
 
-    private val _dmThinking = MutableStateFlow(false)
-    val dmThinking: StateFlow<Boolean> = _dmThinking.asStateFlow()
-
-    private val _oracleState = MutableStateFlow<UiState<String>?>(null)
-    val oracleState: StateFlow<UiState<String>?> = _oracleState.asStateFlow()
-
-    private val _artState = MutableStateFlow<ImageGenUiState>(ImageGenUiState.Idle)
-    val artState: StateFlow<ImageGenUiState> = _artState.asStateFlow()
-
-    private val _savedArtFiles = MutableStateFlow<List<String>>(aiRepository.listSavedArtFiles())
+    private val _savedArtFiles = MutableStateFlow(artStorage.listSavedArtFiles())
     val savedArtFiles: StateFlow<List<String>> = _savedArtFiles.asStateFlow()
 
     private val _diceHistory = MutableStateFlow<List<DiceRollResult>>(emptyList())
@@ -135,9 +122,9 @@ class LoreforgeViewModel(
 
     fun createCharacter(sheet: CharacterSheet, onCreated: (String) -> Unit = {}) {
         viewModelScope.launch {
-            repository.createCharacter(currentUserId, sheet)
+            repository.createCharacter(sheet)
                 .onSuccess { id ->
-                    _snackbarMessages.tryEmit("${sheet.name} forged and synced!")
+                    _snackbarMessages.tryEmit("${sheet.name} saved locally!")
                     onCreated(id)
                 }
                 .onFailure { e ->
@@ -148,7 +135,7 @@ class LoreforgeViewModel(
 
     fun updateCharacterFields(characterId: String, updates: Map<String, Any>, toast: String? = null) {
         viewModelScope.launch {
-            repository.updateCharacterFields(currentUserId, characterId, updates)
+            repository.updateCharacterFields(characterId, updates)
                 .onSuccess {
                     if (!toast.isNullOrBlank()) _snackbarMessages.tryEmit(toast)
                 }
@@ -160,7 +147,7 @@ class LoreforgeViewModel(
 
     fun deleteCharacter(characterId: String, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.deleteCharacter(currentUserId, characterId)
+            repository.deleteCharacter(characterId)
                 .onSuccess {
                     _snackbarMessages.tryEmit("Character removed")
                     onDeleted()
@@ -188,7 +175,7 @@ class LoreforgeViewModel(
 
     fun createHomebrew(entry: HomebrewEntry, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.createHomebrew(currentUserId, entry)
+            repository.createHomebrew(entry)
                 .onSuccess {
                     _snackbarMessages.tryEmit("${entry.name} added to your Forge!")
                     onSaved()
@@ -199,23 +186,15 @@ class LoreforgeViewModel(
         }
     }
 
-    fun updateHomebrew(entryId: String, updates: Map<String, Any>) {
-        viewModelScope.launch {
-            repository.updateHomebrewFields(currentUserId, entryId, updates)
-                .onSuccess { _snackbarMessages.tryEmit("Homebrew updated") }
-                .onFailure { e -> _snackbarMessages.tryEmit(e.localizedMessage ?: "Update failed") }
-        }
-    }
-
     fun deleteHomebrew(entryId: String) {
         viewModelScope.launch {
-            repository.deleteHomebrew(currentUserId, entryId)
+            repository.deleteHomebrew(entryId)
                 .onSuccess { _snackbarMessages.tryEmit("Homebrew deleted") }
                 .onFailure { e -> _snackbarMessages.tryEmit(e.localizedMessage ?: "Delete failed") }
         }
     }
 
-    // --- SOLO AI CAMPAIGNS ---
+    // --- OFFLINE QUEST JOURNAL & TABLETOP ORACLE ---
 
     fun selectCampaign(campaignId: String?) {
         _selectedCampaignId.value = campaignId
@@ -229,7 +208,6 @@ class LoreforgeViewModel(
         onStarted: (String) -> Unit
     ) {
         viewModelScope.launch {
-            _dmThinking.value = true
             val campaign = Campaign(
                 title = title,
                 mode = CampaignMode.SOLO.name,
@@ -240,62 +218,34 @@ class LoreforgeViewModel(
                 turnCount = 1,
                 questStatus = QuestStatus.ACTIVE.name
             )
-            // Ask Gemini DM to set the vivid opening scene based on the hook & hero
-            val aiResult = aiRepository.runSoloDmTurn(
-                questTitle = title,
-                setting = setting,
-                hero = hero,
-                recentHistory = emptyList(),
-                playerInput = "Begin the adventure with this opening hook: $openingHook. Introduce the first dilemma."
+            val openingMsg = CampaignMessage(
+                sender = MessageSender.DM.name,
+                content = openingHook,
+                suggestedCheck = "Perception DC 12",
+                rollSummary = ""
             )
-
-            val openingMsg = aiResult.fold(
-                onSuccess = { dm ->
-                    _soloQuickActions.value = dm.quickActions
-                    CampaignMessage(
-                        sender = MessageSender.DM.name,
-                        content = dm.narration,
-                        suggestedCheck = dm.suggestedCheck,
-                        rollSummary = ""
-                    )
-                },
-                onFailure = { err ->
-                    // Still surface AI error clearly if offline or App Check issue, while preserving hook
-                    _snackbarMessages.tryEmit("AI DM note: ${err.localizedMessage ?: "Using starter hook"}")
-                    CampaignMessage(
-                        sender = MessageSender.DM.name,
-                        content = openingHook,
-                        suggestedCheck = "Perception DC 12",
-                        rollSummary = ""
-                    )
-                }
-            )
-
-            repository.createCampaignWithOpening(currentUserId, campaign, openingMsg)
+            repository.createCampaignWithOpening(campaign, openingMsg)
                 .onSuccess { id ->
                     _selectedCampaignId.value = id
                     onStarted(id)
                 }
                 .onFailure { e ->
-                    _snackbarMessages.tryEmit(e.localizedMessage ?: "Could not start campaign")
+                    _snackbarMessages.tryEmit(e.localizedMessage ?: "Could not start quest")
                 }
-            _dmThinking.value = false
         }
     }
 
     fun sendSoloAction(
         campaign: Campaign,
-        hero: CharacterSheet?,
-        history: List<CampaignMessage>,
         actionText: String,
-        rollSummary: String = ""
+        rollSummary: String = "",
+        rollOracle: Boolean = true
     ) {
         if (campaign.questStatus == QuestStatus.COMPLETED.name) {
             _snackbarMessages.tryEmit("This quest is completed. Start a new adventure!")
             return
         }
         viewModelScope.launch {
-            _dmThinking.value = true
             val playerMsg = CampaignMessage(
                 campaignId = campaign.id,
                 sender = if (rollSummary.isNotBlank()) MessageSender.ROLL.name else MessageSender.PLAYER.name,
@@ -304,52 +254,37 @@ class LoreforgeViewModel(
                 rollSummary = rollSummary
             )
             val appendPlayerRes = repository.appendCampaignTurn(
-                userId = currentUserId,
                 campaignId = campaign.id,
                 message = playerMsg,
                 newTurnCount = campaign.turnCount + 1
             )
             if (appendPlayerRes.isFailure) {
-                _dmThinking.value = false
                 _snackbarMessages.tryEmit(appendPlayerRes.exceptionOrNull()?.localizedMessage ?: "Failed to record turn")
                 return@launch
             }
 
-            val recentLines = history.takeLast(6).map { "${it.sender}: ${it.content}" }
-            val combinedInput = if (rollSummary.isNotBlank()) "$actionText [$rollSummary]" else actionText
-
-            aiRepository.runSoloDmTurn(
-                questTitle = campaign.title,
-                setting = campaign.setting,
-                hero = hero,
-                recentHistory = recentLines,
-                playerInput = combinedInput
-            ).onSuccess { dm ->
-                _soloQuickActions.value = dm.quickActions
+            if (rollOracle) {
+                val prompt = OfflineOracleAndRules.rollOracleTurn(actionText, rollSummary)
+                _soloQuickActions.value = prompt.quickActions
                 val dmMsg = CampaignMessage(
                     campaignId = campaign.id,
                     sender = MessageSender.DM.name,
-                    content = dm.narration,
-                    suggestedCheck = dm.suggestedCheck,
+                    content = prompt.narration,
+                    suggestedCheck = prompt.suggestedCheck,
                     rollSummary = ""
                 )
                 repository.appendCampaignTurn(
-                    userId = currentUserId,
                     campaignId = campaign.id,
                     message = dmMsg,
-                    newTurnCount = campaign.turnCount + 2,
-                    updatedSummary = dm.summaryUpdate
+                    newTurnCount = campaign.turnCount + 2
                 )
-            }.onFailure { err ->
-                _snackbarMessages.tryEmit("AI DM error: ${err.localizedMessage ?: "Check connection"}")
             }
-            _dmThinking.value = false
         }
     }
 
     fun completeCampaign(campaignId: String, summary: String) {
         viewModelScope.launch {
-            repository.completeCampaign(currentUserId, campaignId, summary)
+            repository.completeCampaign(campaignId, summary)
                 .onSuccess { _snackbarMessages.tryEmit("Quest marked Complete!") }
                 .onFailure { e -> _snackbarMessages.tryEmit(e.localizedMessage ?: "Failed to complete quest") }
         }
@@ -358,23 +293,10 @@ class LoreforgeViewModel(
     fun deleteCampaign(campaignId: String) {
         viewModelScope.launch {
             if (_selectedCampaignId.value == campaignId) _selectedCampaignId.value = null
-            repository.deleteCampaign(currentUserId, campaignId)
-                .onSuccess { _snackbarMessages.tryEmit("Campaign deleted") }
+            repository.deleteCampaign(campaignId)
+                .onSuccess { _snackbarMessages.tryEmit("Quest deleted") }
                 .onFailure { e -> _snackbarMessages.tryEmit(e.localizedMessage ?: "Delete failed") }
         }
-    }
-
-    fun askRulesOracle(question: String) {
-        viewModelScope.launch {
-            _oracleState.value = UiState.Loading
-            aiRepository.askRulesOracle(question)
-                .onSuccess { _oracleState.value = UiState.Success(it) }
-                .onFailure { e -> _oracleState.value = UiState.Error(e.localizedMessage ?: "Oracle failed") }
-        }
-    }
-
-    fun clearOracle() {
-        _oracleState.value = null
     }
 
     // --- DM ENCOUNTERS ---
@@ -383,7 +305,6 @@ class LoreforgeViewModel(
         viewModelScope.launch {
             val sorted = initialCombatants.sortedByDescending { it.initiative }
             repository.createEncounter(
-                currentUserId,
                 Encounter(name = name, round = 1, activeIndex = 0, combatants = sorted)
             ).onSuccess {
                 _snackbarMessages.tryEmit("Encounter '$name' created")
@@ -395,7 +316,7 @@ class LoreforgeViewModel(
 
     fun updateEncounter(encounter: Encounter) {
         viewModelScope.launch {
-            repository.updateEncounter(currentUserId, encounter)
+            repository.updateEncounter(encounter)
                 .onFailure { e ->
                     _snackbarMessages.tryEmit(e.localizedMessage ?: "Failed to update encounter")
                 }
@@ -404,66 +325,41 @@ class LoreforgeViewModel(
 
     fun deleteEncounter(encounterId: String) {
         viewModelScope.launch {
-            repository.deleteEncounter(currentUserId, encounterId)
+            repository.deleteEncounter(encounterId)
                 .onSuccess { _snackbarMessages.tryEmit("Encounter deleted") }
                 .onFailure { e -> _snackbarMessages.tryEmit(e.localizedMessage ?: "Failed to delete encounter") }
         }
     }
 
-    // --- AI ART STUDIO (gemini-nano-banana-2.1) ---
+    // --- LOCAL PORTRAITS ---
 
-    fun generateArt(prompt: String, stylePreset: String) {
-        if (prompt.isBlank()) {
-            _artState.value = ImageGenUiState.Error("Enter a description of the hero, item, or scene.")
-            return
-        }
+    fun savePortraitBitmap(bitmap: Bitmap, onSaved: (String) -> Unit = {}) {
         viewModelScope.launch {
-            _artState.value = ImageGenUiState.Loading
-            aiRepository.generateArtImage(prompt, stylePreset)
-                .onSuccess { (bitmap, fileName) ->
-                    _savedArtFiles.value = aiRepository.listSavedArtFiles()
-                    _artState.value = ImageGenUiState.Success(bitmap, fileName, prompt)
+            artStorage.saveBitmap(bitmap)
+                .onSuccess { fileName ->
+                    _savedArtFiles.value = artStorage.listSavedArtFiles()
+                    _snackbarMessages.tryEmit("Portrait saved to vault")
+                    onSaved(fileName)
                 }
                 .onFailure { e ->
-                    _artState.value = ImageGenUiState.Error(e.localizedMessage ?: "Image generation failed.")
+                    _snackbarMessages.tryEmit(e.localizedMessage ?: "Failed to save portrait")
                 }
         }
     }
 
-    fun editArt(inputBitmap: Bitmap, editInstruction: String) {
-        if (editInstruction.isBlank()) {
-            _artState.value = ImageGenUiState.Error("Enter an edit instruction (e.g., 'add glowing blue runes').")
-            return
-        }
-        viewModelScope.launch {
-            _artState.value = ImageGenUiState.Loading
-            aiRepository.editArtImage(inputBitmap, editInstruction)
-                .onSuccess { (bitmap, fileName) ->
-                    _savedArtFiles.value = aiRepository.listSavedArtFiles()
-                    _artState.value = ImageGenUiState.Success(bitmap, fileName, editInstruction)
-                }
-                .onFailure { e ->
-                    _artState.value = ImageGenUiState.Error(e.localizedMessage ?: "Image editing failed.")
-                }
-        }
+    fun deletePortrait(fileName: String) {
+        artStorage.deleteArtFile(fileName)
+        _savedArtFiles.value = artStorage.listSavedArtFiles()
     }
 
-    fun loadArtBitmap(fileName: String): Bitmap? = aiRepository.loadArtFile(fileName)
-
-    fun resetArtState() {
-        _artState.value = ImageGenUiState.Idle
-    }
+    fun loadArtBitmap(fileName: String): Bitmap? = artStorage.loadArtFile(fileName)
 
     private fun <T> Flow<T>.toUiStateFlow(fallbackError: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, fallbackError, rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: fallbackError))
+                if (error is CancellationException) throw error
+                Log.w(TAG, fallbackError, error)
+                emit(UiState.Error(error.localizedMessage ?: fallbackError))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -472,17 +368,14 @@ class LoreforgeViewModel(
             )
 
     companion object {
-        fun provideFactory(currentUserId: String): ViewModelProvider.Factory = viewModelFactory {
+        fun provideFactory(): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 LoreforgeViewModel(
-                    repository = LoreforgeRepository(db),
-                    aiRepository = LoreforgeAiRepository(app),
-                    currentUserId = currentUserId
+                    repository = LoreforgeRepository(app),
+                    artStorage = ArtStorage(app)
                 )
             }
         }
